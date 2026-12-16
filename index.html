@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#16050c">
+  <title>USBVISION Song Contest</title>
+  <link rel="icon" type="image/png" href="https://thumb.wikimedia.org/wikipedia/commons/thumb/7/73/Eurovision_Song_Contest_heart_white.svg/3840px-Eurovision_Song_Contest_heart_white.svg.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=thumbnail">
+  <link rel="stylesheet" href="./css/fonts.css">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+
+  <header class="header-wrap">
+    <nav class="nav-shell" id="navShell" aria-label="Primary Navigation">
+      <div class="nav-bar">
+        <div class="nav-left">
+          <button class="heart-btn" data-nav="home" aria-label="USBVISION Home">
+            <img class="heart-img" id="navHeartImg" src="https://thumb.wikimedia.org/wikipedia/commons/thumb/7/73/Eurovision_Song_Contest_heart_white.svg/3840px-Eurovision_Song_Contest_heart_white.svg.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=thumbnail" alt="Heart">
+          </button>
+
+          <button class="nav-trigger desktop-only" id="navTriggerContest" data-action="toggle-menu" aria-expanded="false">
+            <span id="editionLabel">USBVISION 2027</span>
+            <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+
+          <button class="nav-trigger desktop-only" id="navLinkParticipants" data-nav="participants" data-route="participants">Участники</button>
+          <button class="nav-trigger desktop-only" id="navLinkNews" data-nav="news" data-route="news">Новости</button>
+          <button class="nav-trigger desktop-only" id="navLinkShow" data-nav="show-info" data-route="show-info">О шоу</button>
+        </div>
+
+        <div class="nav-center">
+          <button class="brand-logo-btn" data-nav="home" aria-label="USBVISION Song Contest">
+            <img class="brand-logo-img" id="navBrandLogo" src="./assets/logo.png" alt="USBVISION Song Contest">
+          </button>
+        </div>
+
+        <div class="nav-right">
+          <button class="lang-btn" id="langBtn" data-action="toggle-lang" title="RU / EN">RU</button>
+
+          <button class="icon-btn desktop-only" data-action="open-auth" aria-label="USBFAN Profile">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5z"/></svg>
+          </button>
+
+          <button class="pill-cta nav-join" id="navAuthBtn" data-action="open-auth">Войти в USBFAN</button>
+
+          <button class="icon-btn mobile-menu-btn" data-action="toggle-menu" aria-label="Menu">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="17" x2="21" y2="17"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="mega-menu" id="megaMenu">
+        <div class="mega-menu-inner" id="megaMenuInner"></div>
+      </div>
+    </nav>
+  </header>
+
+  <main class="main-content" id="appMain"></main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <img class="footer-logo" id="footerBrandLogo" src="./assets/logo.png" alt="USBVISION Song Contest">
+          <div class="footer-copy" id="footerCopy">© 2027 USBVISION Song Contest</div>
+        </div>
+        <div class="footer-links" id="footerLinks"></div>
+      </div>
+    </div>
+  </footer>
+
+  <div class="admin-fab-wrap" id="adminFabWrap" style="display:none;">
+    <div class="admin-fab-menu" id="adminFabMenu"></div>
+    <button class="admin-fab-main" data-action="toggle-fab" aria-label="Add content">+</button>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true">
+    <div class="modal-card" id="modalCard">
+      <div class="modal-header">
+        <h2 class="modal-title" id="modalTitle"></h2>
+        <button class="modal-close" data-action="close-modal" aria-label="Close">×</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="./js/config.js"></script>
+  <script src="./js/i18n.js"></script>
+  <script src="./js/storage.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
