@@ -5,12 +5,27 @@
 window.USB_CONFIG = {
   ADMIN_USERNAME: 's1rok_k',
   DEFAULT_ADMIN_PASSWORD: 'admin2027',
-  DEFAULT_EDITION: 'USBVISION 2027',
+  DEFAULT_EDITION: 'Host City 2027',
   DEFAULT_LOGO_PATH: './assets/logo.png',
-  HEART_ICON_URL: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/7/73/Eurovision_Song_Contest_heart_white.svg/3840px-Eurovision_Song_Contest_heart_white.svg.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=thumbnail'
+  HEART_ICON_URL: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/7/73/Eurovision_Song_Contest_heart_white.svg/3840px-Eurovision_Song_Contest_heart_white.svg.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=thumbnail',
+
+  // Leave empty when deploying on Vercel (keys are loaded from /api/config).
+  // For static hosting without serverless functions, you can paste public keys here.
+  SUPABASE_URL: '',
+  SUPABASE_ANON_KEY: '',
+
+  // Enter your Telegram Bot username (without @) here, in Vercel env, or in Admin Settings
+  TELEGRAM_BOT_USERNAME: '',
+
+  // Jury points: 1-8, 10, 12 WITHOUT 3 and 5 (8 countries total)
+  JURY_POINTS: [12, 10, 8, 7, 6, 4, 2, 1],
+
+  // Televote rules: 8 votes distributed among 3 countries
+  TELEVOTE_MAX_VOTES: 8,
+  TELEVOTE_REQUIRED_COUNTRIES: 3
 };
 
-// Компактный синхронный хэш (работает на старых устройствах и по file://)
+// Compact synchronous hash (works on old devices and file://)
 window.usbHashPassword = function usbHashPassword(str) {
   var input = 'usbvision_v1::' + String(str || '');
   var h1 = 0xdeadbeef ^ input.length;

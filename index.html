@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -11,6 +11,7 @@
 </head>
 <body>
 
+  <!-- Floating Capsule Navbar — Logo ALWAYS Dead-Center -->
   <header class="header-wrap">
     <nav class="nav-shell" id="navShell" aria-label="Primary Navigation">
       <div class="nav-bar">
@@ -20,13 +21,12 @@
           </button>
 
           <button class="nav-trigger desktop-only" id="navTriggerContest" data-action="toggle-menu" aria-expanded="false">
-            <span id="editionLabel">USBVISION 2027</span>
+            <span id="editionLabel">Host City 2027</span>
             <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
 
-          <button class="nav-trigger desktop-only" id="navLinkParticipants" data-nav="participants" data-route="participants">Участники</button>
-          <button class="nav-trigger desktop-only" id="navLinkNews" data-nav="news" data-route="news">Новости</button>
-          <button class="nav-trigger desktop-only" id="navLinkShow" data-nav="show-info" data-route="show-info">О шоу</button>
+          <button class="nav-trigger desktop-only" id="navLinkParticipants" data-nav="participants" data-route="participants">Participants</button>
+          <button class="nav-trigger desktop-only vote-highlight" id="navLinkVoting" data-nav="voting" data-route="voting">Voting</button>
         </div>
 
         <div class="nav-center">
@@ -36,13 +36,13 @@
         </div>
 
         <div class="nav-right">
-          <button class="lang-btn" id="langBtn" data-action="toggle-lang" title="RU / EN">RU</button>
+          <button class="lang-btn" id="langBtn" data-action="toggle-lang" title="EN / RU">EN</button>
 
           <button class="icon-btn desktop-only" data-action="open-auth" aria-label="USBFAN Profile">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-4.42 0-8 2.24-8 5v1h16v-1c0-2.76-3.58-5-8-5z"/></svg>
           </button>
 
-          <button class="pill-cta nav-join" id="navAuthBtn" data-action="open-auth">Войти в USBFAN</button>
+          <button class="pill-cta nav-join" id="navAuthBtn" data-action="open-auth">Join USBFAN</button>
 
           <button class="icon-btn mobile-menu-btn" data-action="toggle-menu" aria-label="Menu">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="17" x2="21" y2="17"/></svg>
@@ -70,11 +70,13 @@
     </div>
   </footer>
 
+  <!-- Floating Admin '+' Quick-Add Button (s1rok_k) -->
   <div class="admin-fab-wrap" id="adminFabWrap" style="display:none;">
     <div class="admin-fab-menu" id="adminFabMenu"></div>
     <button class="admin-fab-main" data-action="toggle-fab" aria-label="Add content">+</button>
   </div>
 
+  <!-- Universal Modal -->
   <div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true">
     <div class="modal-card" id="modalCard">
       <div class="modal-header">

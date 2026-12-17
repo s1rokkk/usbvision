@@ -1,27 +1,40 @@
-# USBVISION Song Contest — Web Platform
+# USBVISION Song Contest — GitHub, Vercel & Supabase
 
-Официальный сайт песенного конкурса **USBVISION** в стиле современного `eurovision.com`:
-- **Шрифты уже внутри**: `X5 Sans` для русского языка (кириллицы) и `Neulis Alt` для английского (латиницы).
-- **Главный логотип и сердце**: прозрачный PNG-логотип `assets/logo.png` и белое сердце в шапке.
-- **Плавность на слабых и старых устройствах**: чистый HTML/CSS/JS без тяжёлых фреймворков, GPU-анимации (`transform` / `opacity`), поддержка `prefers-reduced-motion` и переключатель **Облегчённый режим (Lite Mode)** в меню.
-- **Чистый старт + добавление кнопкой `+`**: никаких шаблонных участников и новостей — войдите под админом `s1rok_k` и добавляйте баннер, участников, новости и блоки «О шоу» прямо на сайте.
-- **USBFAN**: вход через Telegram отмечен как **«Скоро»**, пока работает регистрация и вход по логину/паролю.
-- **Готов к подключению любой БД в будущем**: вся работа с данными изолирована в одном асинхронном файле `js/storage.js` (сейчас используется `localStorage` + экспорт/импорт JSON-бэкапов).
+Официальный сайт песенного конкурса **USBVISION** с подключением бесплатной базы данных **Supabase (PostgreSQL)**.
 
 ---
 
-## Быстрый запуск на GitHub и Vercel
+## 1. Создание базы данных в Supabase (бесплатно)
 
-1. Распакуйте архив и загрузите содержимое папки `usbvision/` в корень нового репозитория на **GitHub**.
-2. Откройте [vercel.com](https://vercel.com) → **Add New → Project** → выберите ваш репозиторий.
-3. Оставьте **Framework Preset: Other** (сборка не требуется) и нажмите **Deploy**.
+1. Перейдите на [supabase.com](https://supabase.com) и создайте новый проект (Free tier).
+2. В меню слева откройте **SQL Editor → New Query**.
+3. Откройте файл `supabase/schema.sql`, вставьте весь код в редактор и нажмите **Run**.
+   Создадутся таблицы: `site_settings`, `participants`, `news`, `show_blocks`, `usbfan_users`, `jury_votes`, `televote_votes`.
+4. Откройте **Project Settings → API** и скопируйте:
+   - **Project URL** (например, `https://xxxx.supabase.co`)
+   - **anon public key**
+
+---
+
+## 2. Деплой на GitHub и Vercel
+
+1. Загрузите содержимое папки `usbvision/` в корень вашего репозитория на **GitHub**.
+2. В панели [vercel.com](https://vercel.com) откройте проект (или создайте новый → **Framework Preset: Other**).
+3. Перейдите в **Settings → Environment Variables** и добавьте переменные:
+   - `SUPABASE_URL` — ваш Project URL из Supabase
+   - `SUPABASE_ANON_KEY` — ваш `anon public key` из Supabase
+   - *(опционально)* `TELEGRAM_BOT_USERNAME` — username Telegram-бота без `@`
+   - *(опционально)* `TELEGRAM_BOT_TOKEN` — токен бота для HMAC-SHA256 проверки входа Telegram
+4. Сделайте **Redeploy** в Vercel.
+
+Сайт автоматически опросит `/api/config` и переключится с `localStorage` на **Supabase PostgreSQL**.
 
 ### Доступ администратора
 - **Логин:** `s1rok_k`
-- **Пароль по умолчанию:** `admin2027` *(можно сразу сменить в «Настройках админа»)*
+- **Пароль по умолчанию:** `admin2027` *(рекомендуется сменить в Admin Settings)*
+- При входе через Telegram с аккаунта `@s1rok_k` права админа выдаются автоматически.
 
 ---
 
-## Как подключить базу данных позже
-
-Все операции сохранения (`saveSettings`, `upsertParticipant`, `deleteParticipant`, `upsertNews`, `upsertShowBlock`, `registerUser`, `authenticate`, `toggleFavorite`) уже сделаны асинхронными (`async`) и вынесены в файл **`js/storage.js`**. Когда решите подключить базу данных (Supabase, Firebase, Neon, PostgreSQL и т.д.), достаточно будет заменить реализацию методов в `js/storage.js` — остальной код сайта менять не придётся.
+## Примечание по безопасности продакшена
+В `supabase/schema.sql` для быстрого запуска включены открытые RLS-политики (`using (true) with check (true)`). Когда конкурс выйдет на большую аудиторию, рекомендуется перенести операции записи (голосование и админку) в отдельные Vercel API Routes (`/api/...`) с использованием `SUPABASE_SERVICE_ROLE_KEY`.

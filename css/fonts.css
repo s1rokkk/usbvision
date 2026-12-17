@@ -1,8 +1,18 @@
 /* ==========================================================================
    USBVISION Song Contest — Typography
-   - X5 Sans: Russian / Cyrillic primary font (fonts/x5sans/)
    - Neulis Alt: English / Latin primary font (fonts/neulis/)
+   - X5 Sans: Russian / Cyrillic primary font (fonts/x5sans/)
    ========================================================================== */
+
+@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Light.otf') format('opentype'); font-weight: 300; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Regular.otf') format('opentype'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Italic.otf') format('opentype'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Medium.otf') format('opentype'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-SemiBold.otf') format('opentype'); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Bold.otf') format('opentype'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-BoldItalic.otf') format('opentype'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-ExtraBold.otf') format('opentype'); font-weight: 800; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Black.otf') format('opentype'); font-weight: 900; font-style: normal; font-display: swap; }
 
 @font-face {
   font-family: 'X5 Sans';
@@ -51,13 +61,3 @@
   font-style: normal;
   font-display: swap;
 }
-
-@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Light.otf') format('opentype'); font-weight: 300; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Regular.otf') format('opentype'); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Italic.otf') format('opentype'); font-weight: 400; font-style: italic; font-display: swap; }
-@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Medium.otf') format('opentype'); font-weight: 500; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-SemiBold.otf') format('opentype'); font-weight: 600; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Bold.otf') format('opentype'); font-weight: 700; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-BoldItalic.otf') format('opentype'); font-weight: 700; font-style: italic; font-display: swap; }
-@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-ExtraBold.otf') format('opentype'); font-weight: 800; font-style: normal; font-display: swap; }
-@font-face { font-family: 'Neulis Alt'; src: url('../fonts/neulis/NeulisAlt-Black.otf') format('opentype'); font-weight: 900; font-style: normal; font-display: swap; }

@@ -1,28 +1,43 @@
 /* ==========================================================================
    USBVISION Song Contest — Main Application Controller
-   SPA Views | '+' Admin CMS (s1rok_k) | USBFAN Auth | Lite Mode | RU / EN
+   EN primary / RU translation | Always-Centered Logo | Telegram Login |
+   Jury (12,10,8,7,6,4,2,1) & Televote (8 votes / 3 countries) | '+' Admin CMS
    ========================================================================== */
 
 (function () {
+  var JURY_POINTS = window.USB_CONFIG.JURY_POINTS || [12, 10, 8, 7, 6, 4, 2, 1];
+  var TELE_MAX = window.USB_CONFIG.TELEVOTE_MAX_VOTES || 8;
+  var TELE_COUNTRIES = window.USB_CONFIG.TELEVOTE_REQUIRED_COUNTRIES || 3;
+
   var AppState = {
     route: 'home',
-    lang: localStorage.getItem('usbvision_lang') || 'ru',
+    lang: localStorage.getItem('usbvision_lang') || 'en',
     liteMode: localStorage.getItem('usbvision_lite') === '1',
     user: null,
     menuOpen: false,
     fabOpen: false,
     participantFilter: 'all',
     participantSearch: '',
-    newsCategory: 'all'
+    newsCategory: 'all',
+    votingTab: 'jury', // 'jury' | 'televote' | 'results'
+    juryDraft: [],     // array of length 8 (participantId or null)
+    teleDraft: {},     // { [participantId]: number }
+    draftLoadedForKey: null,
+    dragPayload: null
   };
 
   function t(key) {
-    var dict = window.USB_I18N[AppState.lang] || window.USB_I18N.ru;
+    var dict = window.USB_I18N[AppState.lang] || window.USB_I18N.en;
     return dict[key] !== undefined ? dict[key] : key;
   }
 
   function isAdmin() {
     return !!(AppState.user && AppState.user.role === 'admin');
+  }
+
+  function getUserKey() {
+    if (!AppState.user) return null;
+    return AppState.user.key || AppState.user.username.toLowerCase();
   }
 
   function esc(str) {
@@ -71,9 +86,7 @@
         var out = keepPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.82);
         callback(out);
       };
-      img.onerror = function () {
-        callback(ev.target.result);
-      };
+      img.onerror = function () { callback(ev.target.result); };
       img.src = ev.target.result;
     };
     reader.readAsDataURL(file);
@@ -89,11 +102,16 @@
     return brand.editionLabel || window.USB_CONFIG.DEFAULT_EDITION;
   }
 
+  function getTelegramBotUsername() {
+    var brand = window.USB_DB.state.settings.brand || {};
+    return (brand.telegramBotUsername || window.USB_CONFIG.TELEGRAM_BOT_USERNAME || '').replace(/^@+/, '').trim();
+  }
+
   function getStageLabel(stage) {
     if (stage === 'sf1') return t('filterSf1');
     if (stage === 'sf2') return t('filterSf2');
     if (stage === 'final') return t('filterFinal');
-    return stage || '';
+    return t('filterAll');
   }
 
   function getShowSectionLabel(sec) {
@@ -103,23 +121,58 @@
     return t('secFaq');
   }
 
+  function getEligibleParticipants() {
+    var all = window.USB_DB.state.participants || [];
+    var stage = (window.USB_DB.state.settings.voting && window.USB_DB.state.settings.voting.activeStage) || 'all';
+    if (stage === 'all') return all;
+    return all.filter(function (p) { return p.stage === stage; });
+  }
+
+  function syncDraftsForCurrentUser() {
+    var uKey = getUserKey();
+    if (AppState.draftLoadedForKey === uKey && AppState.juryDraft.length === JURY_POINTS.length) {
+      return;
+    }
+    AppState.draftLoadedForKey = uKey;
+    AppState.juryDraft = JURY_POINTS.map(function () { return null; });
+    AppState.teleDraft = {};
+
+    if (!uKey) return;
+
+    var savedJury = window.USB_DB.state.votes.jury[uKey];
+    if (savedJury && savedJury.points) {
+      JURY_POINTS.forEach(function (pts, idx) {
+        var foundId = Object.keys(savedJury.points).find(function (pid) {
+          return Number(savedJury.points[pid]) === pts;
+        });
+        if (foundId) AppState.juryDraft[idx] = foundId;
+      });
+    }
+
+    var savedTele = window.USB_DB.state.votes.televote[uKey];
+    if (savedTele && savedTele.allocations) {
+      AppState.teleDraft = Object.assign({}, savedTele.allocations);
+    }
+  }
+
   function applyBodyModes() {
     document.documentElement.lang = AppState.lang;
     document.body.classList.toggle('lite-mode', !!AppState.liteMode);
+    document.title = 'USBVISION — ' + getEditionLabel();
   }
 
   function parseRouteFromLocation() {
     var h = (window.location.hash || '').replace(/^#\/?/, '').toLowerCase();
     var p = (window.location.pathname || '').replace(/^\/+|\/+$/g, '').toLowerCase();
     var target = h || p || 'home';
-    if (['home', 'participants', 'news', 'show-info'].indexOf(target) !== -1) {
+    if (['home', 'participants', 'news', 'show-info', 'voting'].indexOf(target) !== -1) {
       return target;
     }
     return 'home';
   }
 
   function navigate(route) {
-    if (['home', 'participants', 'news', 'show-info'].indexOf(route) === -1) {
+    if (['home', 'participants', 'news', 'show-info', 'voting'].indexOf(route) === -1) {
       route = 'home';
     }
     AppState.route = route;
@@ -134,7 +187,42 @@
   }
 
   /* ========================================================================
-     Render: Header, Mega-Menu, Footer, Admin FAB
+     Telegram Login Global Callback (called by Telegram Login Widget)
+     ======================================================================== */
+  window.onTelegramAuth = async function onTelegramAuth(tgUser) {
+    if (!tgUser || !tgUser.id) return;
+    try {
+      // Optional server-side verification when deployed on Vercel with TELEGRAM_BOT_TOKEN
+      if (window.location && window.location.protocol.indexOf('http') === 0) {
+        try {
+          var verifyRes = await fetch('/api/telegram-auth', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(tgUser)
+          });
+          if (verifyRes.status === 401) {
+            showToast('Telegram signature verification failed.');
+            return;
+          }
+        } catch (e) {
+          // Local / static environment without serverless function — proceed client-side
+        }
+      }
+
+      var logged = await window.USB_DB.loginWithTelegram(tgUser);
+      AppState.user = logged;
+      AppState.draftLoadedForKey = null;
+      syncDraftsForCurrentUser();
+      closeModal();
+      renderAll();
+      showToast(t('toastWelcome') + (logged.displayName || logged.username) + '!');
+    } catch (err) {
+      showToast('Telegram login error.');
+    }
+  };
+
+  /* ========================================================================
+     Render: Header (Logo Always Dead-Center), Mega-Menu, Footer, Admin FAB
      ======================================================================== */
   function renderHeader() {
     var navShell = document.getElementById('navShell');
@@ -155,10 +243,9 @@
     document.getElementById('editionLabel').textContent = getEditionLabel();
     document.getElementById('navTriggerContest').setAttribute('aria-expanded', AppState.menuOpen ? 'true' : 'false');
     document.getElementById('navLinkParticipants').textContent = t('navParticipants');
-    document.getElementById('navLinkNews').textContent = t('navNews');
-    document.getElementById('navLinkShow').textContent = t('navShowInfo');
+    document.getElementById('navLinkVoting').textContent = t('navVoting');
 
-    ['Participants', 'News', 'Show'].forEach(function (name) {
+    ['Participants', 'Voting'].forEach(function (name) {
       var el = document.getElementById('navLink' + name);
       if (!el) return;
       var r = el.getAttribute('data-route');
@@ -169,7 +256,11 @@
 
     var authBtn = document.getElementById('navAuthBtn');
     if (AppState.user) {
-      authBtn.textContent = isAdmin() ? ('★ ' + AppState.user.username) : AppState.user.username;
+      var label = AppState.user.displayName || AppState.user.username;
+      var avatarHtml = AppState.user.photoUrl
+        ? '<img class="nav-avatar" src="' + esc(AppState.user.photoUrl) + '" alt="">'
+        : (isAdmin() ? '★ ' : '');
+      authBtn.innerHTML = avatarHtml + '<span>' + esc(label) + '</span>';
       authBtn.classList.toggle('admin-pill', isAdmin());
     } else {
       authBtn.textContent = t('navJoinUsbfan');
@@ -186,16 +277,17 @@
       + '    <div class="mega-col-title">' + esc(getEditionLabel()) + '</div>'
       + '    <ul class="mega-links">'
       + '      <li><button class="mega-link ' + (AppState.route === 'home' ? 'active' : '') + '" data-nav="home">' + esc(t('navHome')) + '</button></li>'
-      + '      <li><button class="mega-link ' + (AppState.route === 'show-info' ? 'active' : '') + '" data-nav="show-info">' + esc(t('navShowInfo')) + '</button></li>'
-      + '      <li><button class="mega-link ' + (AppState.route === 'news' ? 'active' : '') + '" data-nav="news">' + esc(t('navNews')) + '</button></li>'
       + '      <li><button class="mega-link ' + (AppState.route === 'participants' ? 'active' : '') + '" data-nav="participants">' + esc(t('navParticipants')) + '</button></li>'
+      + '      <li><button class="mega-link ' + (AppState.route === 'voting' ? 'active' : '') + '" data-nav="voting">' + esc(t('navVoting')) + '</button></li>'
+      + '      <li><button class="mega-link ' + (AppState.route === 'news' ? 'active' : '') + '" data-nav="news">' + esc(t('navNews')) + '</button></li>'
+      + '      <li><button class="mega-link ' + (AppState.route === 'show-info' ? 'active' : '') + '" data-nav="show-info">' + esc(t('navShowInfo')) + '</button></li>'
       + '    </ul>'
       + '  </div>'
       + '  <div>'
       + '    <div class="mega-col-title">' + esc(t('megaSettings')) + '</div>'
       + '    <ul class="mega-links">'
       + (AppState.user
-          ? '<li><button class="mega-link" data-action="open-auth">' + esc(t('navAccount')) + ': ' + esc(AppState.user.username) + '</button></li>'
+          ? '<li><button class="mega-link" data-action="open-auth">' + esc(t('navAccount')) + ': ' + esc(AppState.user.displayName || AppState.user.username) + '</button></li>'
             + (isAdmin() ? '<li><button class="mega-link" data-action="open-settings">⚙ ' + esc(t('navAdminSettings')) + '</button></li>' : '')
             + '<li><button class="mega-link" data-action="logout">' + esc(t('navLogout')) + '</button></li>'
           : '<li><button class="mega-link" data-action="open-auth">' + esc(t('navJoinUsbfan')) + '</button></li>'
@@ -226,9 +318,10 @@
     var tgUrl = socials.telegram || '#';
     var ytUrl = socials.youtube || '#';
 
-    document.getElementById('footerCopy').textContent = '© ' + new Date().getFullYear() + ' ' + t('footerRights');
+    document.getElementById('footerCopy').textContent = '© ' + new Date().getFullYear() + ' ' + getEditionLabel() + ' · ' + t('footerRights');
     document.getElementById('footerLinks').innerHTML = ''
       + '<button class="footer-link" data-nav="participants">' + esc(t('navParticipants')) + '</button>'
+      + '<button class="footer-link" data-nav="voting">' + esc(t('navVoting')) + '</button>'
       + '<button class="footer-link" data-nav="news">' + esc(t('navNews')) + '</button>'
       + '<button class="footer-link" data-nav="show-info">' + esc(t('navShowInfo')) + '</button>'
       + '<a class="social-pill" href="' + esc(tgUrl) + '" ' + (socials.telegram ? 'target="_blank" rel="noopener noreferrer"' : 'data-action="no-social"') + '>Telegram</a>'
@@ -253,7 +346,7 @@
   }
 
   /* ========================================================================
-     Render: Views (Home, Participants, News, Show Info)
+     Render: Cards & Standard Views
      ======================================================================== */
   function renderParticipantCard(p) {
     var favs = (AppState.user && Array.isArray(AppState.user.favorites)) ? AppState.user.favorites : [];
@@ -325,8 +418,8 @@
 
     var heroTitle = hero.title || t('heroEmptyTitle');
     var heroSubtitle = hero.subtitle || t('heroEmptySub');
-    var heroCtaText = hero.ctaText || t('heroToParticipants');
-    var heroCtaRoute = hero.ctaRoute || 'participants';
+    var heroCtaText = hero.ctaText || t('heroToVoting');
+    var heroCtaRoute = hero.ctaRoute || 'voting';
 
     var html = ''
       + '<section class="hero">'
@@ -339,6 +432,7 @@
       + '      <p class="hero-subtitle">' + esc(heroSubtitle) + '</p>'
       + '      <div class="hero-actions">'
       + '        <button class="pill-cta" data-nav="' + esc(heroCtaRoute) + '">' + esc(heroCtaText) + '</button>'
+      + '        <button class="pill-cta ghost-pill" data-nav="participants">' + esc(t('heroToParticipants')) + '</button>'
       + '        <button class="pill-cta ghost-pill" data-nav="show-info">' + esc(t('heroToShowInfo')) + '</button>'
       + (isAdmin()
           ? '<button class="btn-plus" data-action="edit-hero">' + esc(hasHero ? ('✎ ' + t('heroEditBtn')) : t('heroConfigureBtn')) + '</button>'
@@ -583,6 +677,431 @@
     return html;
   }
 
+  /* ========================================================================
+     Render: VOTING VIEW (Jury 12,10,8,7,6,4,2,1 + Televote 8 votes/3 countries)
+     ======================================================================== */
+  function renderVotingView() {
+    syncDraftsForCurrentUser();
+    var vCfg = window.USB_DB.state.settings.voting || { juryOpen: true, televoteOpen: true, showResultsPublic: true, activeStage: 'all' };
+    var eligible = getEligibleParticipants();
+    var eligibleMap = {};
+    eligible.forEach(function (p) { eligibleMap[p.id] = p; });
+
+    // Clean stale IDs in drafts
+    AppState.juryDraft = AppState.juryDraft.map(function (id) { return (id && eligibleMap[id]) ? id : null; });
+    Object.keys(AppState.teleDraft).forEach(function (id) {
+      if (!eligibleMap[id] || AppState.teleDraft[id] <= 0) delete AppState.teleDraft[id];
+    });
+
+    var html = ''
+      + '<section class="page-section">'
+      + '  <div class="container">'
+      + '    <div class="section-header">'
+      + '      <div>'
+      + '        <span class="section-eyebrow">' + esc(t('votingEyebrow')) + '</span>'
+      + '        <h1 class="section-title">' + esc(t('votingTitle')) + '</h1>'
+      + '        <p class="section-subtitle">' + esc(t('votingSub')) + '</p>'
+      + '      </div>'
+      + '      <span class="stage-tag">' + esc(t('voteStageLabel')) + ': ' + esc(getStageLabel(vCfg.activeStage)) + '</span>'
+      + '    </div>';
+
+    // Admin Voting Controls Bar
+    if (isAdmin()) {
+      html += ''
+        + '<div class="vote-admin-panel">'
+        + '  <div style="font-weight:800;font-size:0.95rem;">★ ' + esc(t('voteAdminTitle')) + '</div>'
+        + '  <div class="vote-admin-controls">'
+        + '    <button class="pill-cta sm ' + (vCfg.juryOpen ? '' : 'ghost-pill') + '" data-vadmin="toggle-jury">' + esc(vCfg.juryOpen ? t('voteOpenJury') : t('voteClosedJury')) + '</button>'
+        + '    <button class="pill-cta sm ' + (vCfg.televoteOpen ? '' : 'ghost-pill') + '" data-vadmin="toggle-tele">' + esc(vCfg.televoteOpen ? t('voteOpenTele') : t('voteClosedTele')) + '</button>'
+        + '    <button class="pill-cta sm ' + (vCfg.showResultsPublic ? '' : 'ghost-pill') + '" data-vadmin="toggle-results">' + esc(vCfg.showResultsPublic ? t('votePublicRes') : t('voteHiddenRes')) + '</button>'
+        + '    <select id="voteStageSelect" class="form-select" style="width:auto;padding:7px 12px;font-size:0.82rem;">'
+        + '      <option value="all" ' + (vCfg.activeStage === 'all' ? 'selected' : '') + '>' + esc(t('filterAll')) + '</option>'
+        + '      <option value="sf1" ' + (vCfg.activeStage === 'sf1' ? 'selected' : '') + '>' + esc(t('filterSf1')) + '</option>'
+        + '      <option value="sf2" ' + (vCfg.activeStage === 'sf2' ? 'selected' : '') + '>' + esc(t('filterSf2')) + '</option>'
+        + '      <option value="final" ' + (vCfg.activeStage === 'final' ? 'selected' : '') + '>' + esc(t('filterFinal')) + '</option>'
+        + '    </select>'
+        + '    <button class="pill-cta sm danger-pill" data-vadmin="reset-votes">' + esc(t('voteResetBtn')) + '</button>'
+        + '  </div>'
+        + '</div>';
+    }
+
+    // Tabs
+    html += ''
+      + '<div class="toolbar">'
+      + '  <div class="filter-pills">'
+      + '    <button class="filter-pill ' + (AppState.votingTab === 'jury' ? 'active' : '') + '" data-vtab="jury">🏆 ' + esc(t('tabJury')) + '</button>'
+      + '    <button class="filter-pill ' + (AppState.votingTab === 'televote' ? 'active' : '') + '" data-vtab="televote">⚡ ' + esc(t('tabTelevote')) + '</button>'
+      + '    <button class="filter-pill ' + (AppState.votingTab === 'results' ? 'active' : '') + '" data-vtab="results">📊 ' + esc(t('tabResults')) + '</button>'
+      + '  </div>'
+      + '</div>';
+
+    if (AppState.votingTab === 'results') {
+      html += renderVotingResultsTab(eligible, vCfg);
+    } else if (eligible.length === 0) {
+      html += ''
+        + '<div class="empty-state">'
+        + '  <div class="empty-icon">🎤</div>'
+        + '  <div class="empty-title">' + esc(t('voteNoEntriesTitle')) + '</div>'
+        + '  <p class="empty-desc">' + esc(t('voteNoEntriesDesc')) + '</p>'
+        + (isAdmin() ? '<button class="btn-plus" data-action="add-participant">' + esc(t('addParticipantBtn')) + '</button>' : '')
+        + '</div>';
+    } else if (!AppState.user) {
+      html += ''
+        + '<div class="empty-state">'
+        + '  <div class="empty-icon">✈</div>'
+        + '  <div class="empty-title">' + esc(t('voteNeedLoginTitle')) + '</div>'
+        + '  <p class="empty-desc">' + esc(t('voteNeedLoginDesc')) + '</p>'
+        + '  <button class="pill-cta" data-action="open-auth">' + esc(t('navJoinUsbfan')) + '</button>'
+        + '</div>';
+    } else if (AppState.votingTab === 'jury') {
+      html += renderJuryTab(eligible, eligibleMap, vCfg);
+    } else {
+      html += renderTelevoteTab(eligible, vCfg);
+    }
+
+    html += '  </div></section>';
+    return html;
+  }
+
+  function renderJuryTab(eligible, eligibleMap, vCfg) {
+    if (!vCfg.juryOpen && !isAdmin()) {
+      return ''
+        + '<div class="empty-state">'
+        + '  <div class="empty-icon">🔒</div>'
+        + '  <div class="empty-title">' + esc(t('voteClosedTitle')) + '</div>'
+        + '  <p class="empty-desc">' + esc(t('voteClosedDesc')) + '</p>'
+        + '</div>';
+    }
+
+    var requiredSlots = Math.min(JURY_POINTS.length, eligible.length);
+    var filledCount = AppState.juryDraft.slice(0, requiredSlots).filter(Boolean).length;
+    var uKey = getUserKey();
+    var hasSubmitted = !!(uKey && window.USB_DB.state.votes.jury[uKey]);
+    var ready = filledCount === requiredSlots && requiredSlots > 0;
+
+    // Map participantId -> assigned slot index
+    var assignedMap = {};
+    AppState.juryDraft.forEach(function (pid, idx) {
+      if (pid) assignedMap[pid] = idx;
+    });
+
+    var html = ''
+      + '<div class="vote-banner-bar">'
+      + '  <div class="vote-stats-group">'
+      + '    <span class="stat-chip ' + (ready ? 'ready' : '') + '">' + esc(t('juryAssignedCount')) + ': ' + filledCount + ' / ' + requiredSlots + '</span>'
+      + (hasSubmitted ? '<span class="stage-tag">✓ ' + esc(t('jurySubmittedBadge')) + '</span>' : '')
+      + '  </div>'
+      + '  <div class="header-actions">'
+      + '    <button class="pill-cta ghost-pill sm" data-jury-action="clear">' + esc(t('juryClearBtn')) + '</button>'
+      + '    <button class="pill-cta sm" data-jury-action="submit" ' + (ready ? '' : 'disabled') + '>' + esc(hasSubmitted ? t('juryUpdateBtn') : t('jurySubmitBtn')) + '</button>'
+      + '  </div>'
+      + '</div>'
+      + '<div class="jury-layout">';
+
+    // Left column: Top 8 ranking slots (Drag & Drop + ▲ / ▼)
+    html += ''
+      + '  <div class="vote-panel-box">'
+      + '    <h2 class="vote-panel-title">' + esc(t('juryTopTitle')) + '</h2>'
+      + '    <p class="vote-panel-hint">' + esc(t('juryTopHint')) + '</p>'
+      + '    <div class="jury-slots-list">';
+
+    JURY_POINTS.forEach(function (pts, idx) {
+      if (idx >= requiredSlots) return;
+      var pid = AppState.juryDraft[idx];
+      var p = pid ? eligibleMap[pid] : null;
+      var badgeClass = pts === 12 ? 'pts-12' : (pts === 10 ? 'pts-10' : (pts === 8 ? 'pts-8' : ''));
+
+      html += ''
+        + '<div class="jury-slot ' + (p ? 'filled' : '') + '" data-jury-slot="' + idx + '" ' + (p ? 'draggable="true" data-drag-type="slot" data-drag-idx="' + idx + '"' : '') + '>'
+        + '  <div class="pts-badge ' + badgeClass + '">' + pts + '</div>'
+        + '  <div class="slot-info">'
+        + (p
+            ? '  <div class="slot-country">' + esc((p.flag ? p.flag + ' ' : '') + p.country) + ' — ' + esc(p.artist) + '</div>'
+              + '<div class="slot-song">«' + esc(p.song) + '»</div>'
+            : '  <div class="slot-placeholder">' + esc(t('jurySlotEmpty')) + '</div>')
+        + '  </div>'
+        + (p
+            ? '<div class="slot-controls">'
+              + '  <button class="slot-ctrl-btn" title="Move Up" data-jury-up="' + idx + '" ' + (idx === 0 ? 'disabled' : '') + '>▲</button>'
+              + '  <button class="slot-ctrl-btn" title="Move Down" data-jury-down="' + idx + '" ' + (idx === requiredSlots - 1 ? 'disabled' : '') + '>▼</button>'
+              + '  <button class="slot-ctrl-btn" title="Remove" data-jury-remove="' + idx + '">✕</button>'
+              + '</div>'
+            : '')
+        + '</div>';
+    });
+
+    html += '    </div></div>';
+
+    // Right column: Country list with direct point-picker buttons + draggable
+    html += ''
+      + '  <div class="vote-panel-box">'
+      + '    <h2 class="vote-panel-title">' + esc(t('juryPoolTitle')) + '</h2>'
+      + '    <p class="vote-panel-hint">' + esc(t('juryPoolHint')) + '</p>'
+      + '    <div class="pool-list">';
+
+    eligible.forEach(function (p) {
+      var curSlot = assignedMap[p.id];
+      var isAssigned = curSlot !== undefined;
+
+      html += ''
+        + '<div class="pool-item ' + (isAssigned ? 'assigned' : '') + '">'
+        + '  <div class="pool-item-top" draggable="true" data-drag-type="pool" data-drag-pid="' + esc(p.id) + '" data-jury-quick="' + esc(p.id) + '">'
+        + '    <div class="slot-info">'
+        + '      <div class="slot-country">' + esc((p.flag ? p.flag + ' ' : '') + p.country) + ' — ' + esc(p.artist) + '</div>'
+        + '      <div class="slot-song">«' + esc(p.song) + '»</div>'
+        + '    </div>'
+        + (isAssigned ? '<span class="stage-tag">' + JURY_POINTS[curSlot] + ' pts</span>' : '<span style="color:var(--text-muted);font-size:0.8rem;">⋮⋮</span>')
+        + '  </div>'
+        + '  <div class="pool-pts-row">'
+        + JURY_POINTS.slice(0, requiredSlots).map(function (pts, sIdx) {
+            var active = curSlot === sIdx;
+            return '<button type="button" class="pt-pick-btn ' + (active ? 'active' : '') + '" data-jury-assign="' + esc(p.id) + '" data-slot-idx="' + sIdx + '">' + pts + '</button>';
+          }).join('')
+        + '  </div>'
+        + '</div>';
+    });
+
+    html += '    </div></div></div>';
+    return html;
+  }
+
+  function renderTelevoteTab(eligible, vCfg) {
+    if (!vCfg.televoteOpen && !isAdmin()) {
+      return ''
+        + '<div class="empty-state">'
+        + '  <div class="empty-icon">🔒</div>'
+        + '  <div class="empty-title">' + esc(t('voteClosedTitle')) + '</div>'
+        + '  <p class="empty-desc">' + esc(t('voteClosedDesc')) + '</p>'
+        + '</div>';
+    }
+
+    var reqCountries = Math.min(TELE_COUNTRIES, eligible.length);
+    var totalVotes = 0;
+    var chosenCountries = 0;
+    Object.keys(AppState.teleDraft).forEach(function (pid) {
+      var val = Number(AppState.teleDraft[pid]) || 0;
+      if (val > 0) {
+        totalVotes += val;
+        chosenCountries += 1;
+      }
+    });
+
+    var ready = (totalVotes === TELE_MAX) && (chosenCountries === reqCountries);
+    var uKey = getUserKey();
+    var hasSubmitted = !!(uKey && window.USB_DB.state.votes.televote[uKey]);
+
+    var html = ''
+      + '<div class="vote-banner-bar">'
+      + '  <div>'
+      + '    <div style="font-weight:700;margin-bottom:8px;">' + esc(t('teleBannerHint')) + '</div>'
+      + '    <div class="vote-stats-group">'
+      + '      <span class="stat-chip ' + (totalVotes === TELE_MAX ? 'ready' : '') + '">' + esc(t('teleVotesUsed')) + ': ' + totalVotes + ' / ' + TELE_MAX + '</span>'
+      + '      <span class="stat-chip ' + (chosenCountries === reqCountries ? 'ready' : '') + '">' + esc(t('teleCountriesUsed')) + ': ' + chosenCountries + ' / ' + reqCountries + '</span>'
+      + (hasSubmitted ? '<span class="stage-tag">✓ ' + esc(t('teleSubmittedBadge')) + '</span>' : '')
+      + '    </div>'
+      + '  </div>'
+      + '  <div class="header-actions">'
+      + '    <button class="pill-cta ghost-pill sm" data-tele-action="clear">' + esc(t('juryClearBtn')) + '</button>'
+      + '    <button class="pill-cta sm" data-tele-action="submit" ' + (ready ? '' : 'disabled') + '>' + esc(hasSubmitted ? t('teleUpdateBtn') : t('teleSubmitBtn')) + '</button>'
+      + '  </div>'
+      + '</div>'
+      + '<div class="televote-grid">';
+
+    eligible.forEach(function (p) {
+      var count = Number(AppState.teleDraft[p.id]) || 0;
+      var canInc = (totalVotes < TELE_MAX) && (count > 0 || chosenCountries < reqCountries);
+      var canDec = count > 0;
+
+      html += ''
+        + '<div class="televote-card ' + (count > 0 ? 'selected' : '') + '">'
+        + '  <div class="slot-info">'
+        + '    <div class="slot-country">' + esc((p.flag ? p.flag + ' ' : '') + p.country) + '</div>'
+        + '    <div class="slot-song">' + esc(p.artist) + ' — «' + esc(p.song) + '»</div>'
+        + '  </div>'
+        + '  <div class="stepper">'
+        + '    <button type="button" class="step-btn" data-tele-dec="' + esc(p.id) + '" ' + (canDec ? '' : 'disabled') + '>−</button>'
+        + '    <span class="step-val">' + count + '</span>'
+        + '    <button type="button" class="step-btn" data-tele-inc="' + esc(p.id) + '" ' + (canInc ? '' : 'disabled') + '>+</button>'
+        + '  </div>'
+        + '</div>';
+    });
+
+    html += '</div>';
+    return html;
+  }
+
+  function renderVotingResultsTab(eligible, vCfg) {
+    if (!vCfg.showResultsPublic && !isAdmin()) {
+      return ''
+        + '<div class="empty-state">'
+        + '  <div class="empty-icon">🔒</div>'
+        + '  <div class="empty-title">' + esc(t('resultsHiddenTitle')) + '</div>'
+        + '  <p class="empty-desc">' + esc(t('resultsHiddenDesc')) + '</p>'
+        + '</div>';
+    }
+
+    if (eligible.length === 0) {
+      return ''
+        + '<div class="empty-state">'
+        + '  <div class="empty-icon">📊</div>'
+        + '  <div class="empty-title">' + esc(t('voteNoEntriesTitle')) + '</div>'
+        + '  <p class="empty-desc">' + esc(t('voteNoEntriesDesc')) + '</p>'
+        + '</div>';
+    }
+
+    var juryBallots = Object.values(window.USB_DB.state.votes.jury || {});
+    var teleBallots = Object.values(window.USB_DB.state.votes.televote || {});
+
+    var rows = eligible.map(function (p) {
+      var juryTotal = 0;
+      juryBallots.forEach(function (b) {
+        if (b.points && b.points[p.id]) juryTotal += Number(b.points[p.id]) || 0;
+      });
+      var teleTotal = 0;
+      teleBallots.forEach(function (b) {
+        if (b.allocations && b.allocations[p.id]) teleTotal += Number(b.allocations[p.id]) || 0;
+      });
+      return {
+        p: p,
+        jury: juryTotal,
+        tele: teleTotal,
+        total: juryTotal + teleTotal
+      };
+    });
+
+    rows.sort(function (a, b) {
+      if (b.total !== a.total) return b.total - a.total;
+      if (b.tele !== a.tele) return b.tele - a.tele;
+      return b.jury - a.jury;
+    });
+
+    var html = ''
+      + '<div class="vote-banner-bar">'
+      + '  <div class="vote-stats-group">'
+      + '    <span class="stat-chip">🏆 ' + esc(t('ballotsCountJury')) + ': ' + juryBallots.length + '</span>'
+      + '    <span class="stat-chip">⚡ ' + esc(t('ballotsCountTele')) + ': ' + teleBallots.length + '</span>'
+      + '  </div>'
+      + '</div>'
+      + '<div class="scoreboard-wrap">'
+      + '  <table class="scoreboard-table">'
+      + '    <thead><tr>'
+      + '      <th>' + esc(t('colRank')) + '</th>'
+      + '      <th>' + esc(t('colEntry')) + '</th>'
+      + '      <th>' + esc(t('colJury')) + '</th>'
+      + '      <th>' + esc(t('colTele')) + '</th>'
+      + '      <th>' + esc(t('colTotal')) + '</th>'
+      + '    </tr></thead>'
+      + '    <tbody>'
+      + rows.map(function (r, idx) {
+          var rk = idx + 1;
+          var rkClass = rk === 1 ? 'rank-1' : (rk === 2 ? 'rank-2' : (rk === 3 ? 'rank-3' : ''));
+          return ''
+            + '<tr>'
+            + '  <td><span class="rank-num ' + rkClass + '">' + rk + '</span></td>'
+            + '  <td><div class="slot-country">' + esc((r.p.flag ? r.p.flag + ' ' : '') + r.p.country) + ' — ' + esc(r.p.artist) + '</div><div class="slot-song">«' + esc(r.p.song) + '»</div></td>'
+            + '  <td><strong>' + r.jury + '</strong></td>'
+            + '  <td><strong>' + r.tele + '</strong></td>'
+            + '  <td class="total-score-cell">' + r.total + '</td>'
+            + '</tr>';
+        }).join('')
+      + '    </tbody>'
+      + '  </table>'
+      + '</div>';
+
+    if (isAdmin() && (juryBallots.length > 0 || teleBallots.length > 0)) {
+      var pMap = {};
+      eligible.forEach(function (p) { pMap[p.id] = p; });
+      html += '<div class="vote-panel-box" style="margin-top:24px;"><h3 class="vote-panel-title">★ ' + esc(t('adminBallotsTitle')) + '</h3>';
+      juryBallots.forEach(function (b) {
+        var summary = Object.keys(b.points || {})
+          .sort(function (a, c) { return b.points[c] - b.points[a]; })
+          .map(function (pid) { return (pMap[pid] ? pMap[pid].country : pid) + ': ' + b.points[pid]; })
+          .join(', ');
+        html += '<div style="padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:0.86rem;"><strong>🏆 ' + esc(b.displayName || b.username) + '</strong>: ' + esc(summary) + '</div>';
+      });
+      teleBallots.forEach(function (b) {
+        var summary = Object.keys(b.allocations || {})
+          .map(function (pid) { return (pMap[pid] ? pMap[pid].country : pid) + ': ' + b.allocations[pid]; })
+          .join(', ');
+        html += '<div style="padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:0.86rem;"><strong>⚡ ' + esc(b.displayName || b.username) + '</strong>: ' + esc(summary) + '</div>';
+      });
+      html += '</div>';
+    }
+
+    return html;
+  }
+
+  /* ========================================================================
+     Jury Drag & Drop Binding
+     ======================================================================== */
+  function bindVotingInteractions() {
+    var stageSel = document.getElementById('voteStageSelect');
+    if (stageSel) {
+      stageSel.onchange = async function (e) {
+        await window.USB_DB.saveVotingConfig({ activeStage: e.target.value });
+        renderMain();
+      };
+    }
+
+    var draggables = document.querySelectorAll('[draggable="true"]');
+    draggables.forEach(function (el) {
+      el.addEventListener('dragstart', function (e) {
+        AppState.dragPayload = {
+          type: el.getAttribute('data-drag-type'),
+          idx: el.getAttribute('data-drag-idx') !== null ? Number(el.getAttribute('data-drag-idx')) : null,
+          pid: el.getAttribute('data-drag-pid') || null
+        };
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          try { e.dataTransfer.setData('text/plain', 'usbvision-drag'); } catch (err) {}
+        }
+      });
+    });
+
+    var slots = document.querySelectorAll('[data-jury-slot]');
+    slots.forEach(function (slotEl) {
+      slotEl.addEventListener('dragover', function (e) {
+        e.preventDefault();
+        slotEl.classList.add('drag-over');
+      });
+      slotEl.addEventListener('dragleave', function () {
+        slotEl.classList.remove('drag-over');
+      });
+      slotEl.addEventListener('drop', function (e) {
+        e.preventDefault();
+        slotEl.classList.remove('drag-over');
+        if (!AppState.dragPayload) return;
+        var targetIdx = Number(slotEl.getAttribute('data-jury-slot'));
+        if (AppState.dragPayload.type === 'slot' && AppState.dragPayload.idx !== null) {
+          var fromIdx = AppState.dragPayload.idx;
+          if (fromIdx !== targetIdx) {
+            var tmp = AppState.juryDraft[targetIdx];
+            AppState.juryDraft[targetIdx] = AppState.juryDraft[fromIdx];
+            AppState.juryDraft[fromIdx] = tmp;
+            renderMain();
+          }
+        } else if (AppState.dragPayload.type === 'pool' && AppState.dragPayload.pid) {
+          assignJurySlot(AppState.dragPayload.pid, targetIdx);
+          renderMain();
+        }
+        AppState.dragPayload = null;
+      });
+    });
+  }
+
+  function assignJurySlot(pid, targetIdx) {
+    var existingIdx = AppState.juryDraft.indexOf(pid);
+    if (existingIdx === targetIdx) {
+      AppState.juryDraft[targetIdx] = null;
+      return;
+    }
+    var displaced = AppState.juryDraft[targetIdx];
+    if (existingIdx !== -1) {
+      AppState.juryDraft[existingIdx] = displaced;
+    }
+    AppState.juryDraft[targetIdx] = pid;
+  }
+
   function renderMain() {
     var container = document.getElementById('appMain');
     if (!container) return;
@@ -590,9 +1109,14 @@
     if (AppState.route === 'participants') html = renderParticipantsView();
     else if (AppState.route === 'news') html = renderNewsView();
     else if (AppState.route === 'show-info') html = renderShowInfoView();
+    else if (AppState.route === 'voting') html = renderVotingView();
     else html = renderHomeView();
 
     container.innerHTML = '<div class="view-panel">' + html + '</div>';
+
+    if (AppState.route === 'voting') {
+      bindVotingInteractions();
+    }
 
     var searchEl = document.getElementById('participantSearchInput');
     if (searchEl) {
@@ -618,7 +1142,7 @@
   }
 
   /* ========================================================================
-     Modals System
+     Modals System (USBFAN + Real Telegram Login Widget + Admin CMS)
      ======================================================================== */
   function openModal(title, bodyHtml, isWide) {
     var backdrop = document.getElementById('modalBackdrop');
@@ -633,19 +1157,37 @@
     document.getElementById('modalBackdrop').classList.remove('open');
   }
 
+  function mountTelegramWidget(containerId) {
+    var box = document.getElementById(containerId);
+    if (!box) return;
+    var botUser = getTelegramBotUsername();
+    if (!botUser) return;
+
+    box.innerHTML = '';
+    var script = document.createElement('script');
+    script.async = true;
+    script.src = 'https://telegram.org/js/telegram-widget.js?22';
+    script.setAttribute('data-telegram-login', botUser);
+    script.setAttribute('data-size', 'large');
+    script.setAttribute('data-radius', '12');
+    script.setAttribute('data-onauth', 'onTelegramAuth(user)');
+    script.setAttribute('data-request-access', 'write');
+    box.appendChild(script);
+  }
+
   function openAuthModal(initialTab) {
     if (AppState.user) {
       var favCount = (AppState.user.favorites || []).length;
       var html = ''
         + '<div style="display:flex;flex-direction:column;gap:14px;">'
-        + '  <div style="padding:16px;border-radius:14px;background:rgba(255,255,255,0.05);border:1px solid var(--border-subtle);">'
-        + '    <div style="font-size:0.8rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.08em;">USBFAN</div>'
-        + '    <div style="font-size:1.35rem;font-weight:800;margin-top:4px;">' + esc(AppState.user.username) + (isAdmin() ? ' <span class="stage-tag" style="margin-left:8px;">ADMIN</span>' : '') + '</div>'
-        + '    <div style="font-size:0.9rem;color:var(--text-secondary);margin-top:6px;">♥ ' + esc(t('filterFav')) + ': ' + favCount + '</div>'
+        + '  <div style="padding:16px;border-radius:14px;background:rgba(255,255,255,0.05);border:1px solid var(--border-subtle);display:flex;align-items:center;gap:14px;">'
+        + (AppState.user.photoUrl ? '<img src="' + esc(AppState.user.photoUrl) + '" alt="" style="width:52px;height:52px;border-radius:50%;object-fit:cover;">' : '')
+        + '    <div>'
+        + '      <div style="font-size:0.78rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.08em;">' + esc(AppState.user.authProvider === 'telegram' ? t('tgConnectedBadge') : 'USBFAN') + '</div>'
+        + '      <div style="font-size:1.3rem;font-weight:800;margin-top:2px;">' + esc(AppState.user.displayName || AppState.user.username) + (isAdmin() ? ' <span class="stage-tag" style="margin-left:8px;">ADMIN</span>' : '') + '</div>'
+        + '      <div style="font-size:0.88rem;color:var(--text-secondary);margin-top:4px;">@' + esc(AppState.user.username) + ' · ♥ ' + favCount + '</div>'
+        + '    </div>'
         + '  </div>'
-        + '  <button type="button" class="tg-login-btn" data-action="tg-soon">'
-        + '    <span>✈ ' + esc(t('tgLoginLabel')) + '</span><span class="soon-badge">' + esc(t('soonBadge')) + '</span>'
-        + '  </button>'
         + '  <div class="form-actions" style="justify-content:space-between;">'
         + (isAdmin() ? '<button class="btn-plus" data-action="open-settings">⚙ ' + esc(t('navAdminSettings')) + '</button>' : '<span></span>')
         + '    <button class="pill-cta ghost-pill" data-action="logout">' + esc(t('navLogout')) + '</button>'
@@ -656,10 +1198,20 @@
     }
 
     var mode = initialTab === 'register' ? 'register' : 'login';
+    var botUser = getTelegramBotUsername();
+
+    var tgSection = botUser
+      ? '<div class="tg-widget-box">'
+        + '  <div style="font-size:0.85rem;font-weight:700;color:#bae6fd;">✈ ' + esc(t('tgReadyTitle')) + '</div>'
+        + '  <div id="tgWidgetMount"></div>'
+        + '</div>'
+      : '<div class="tg-widget-box">'
+        + '  <div style="font-size:0.9rem;font-weight:700;color:#bae6fd;">✈ ' + esc(t('tgSetupTitle')) + '</div>'
+        + '  <div style="font-size:0.8rem;color:var(--text-secondary);max-width:400px;">' + esc(t('tgSetupDesc')) + '</div>'
+        + '</div>';
+
     var formHtml = ''
-      + '<button type="button" class="tg-login-btn" data-action="tg-soon">'
-      + '  <span>✈ ' + esc(t('tgLoginLabel')) + '</span><span class="soon-badge">' + esc(t('soonBadge')) + '</span>'
-      + '</button>'
+      + tgSection
       + '<div class="divider-or">' + esc(t('orWithPassword')) + '</div>'
       + '<div class="auth-tabs">'
       + '  <button type="button" class="auth-tab ' + (mode === 'login' ? 'active' : '') + '" id="tabLogin">' + esc(t('authLoginTab')) + '</button>'
@@ -682,6 +1234,7 @@
       + '</form>';
 
     openModal(t('authTitle'), formHtml, false);
+    if (botUser) mountTelegramWidget('tgWidgetMount');
 
     document.getElementById('tabLogin').onclick = function () { openAuthModal('login'); };
     document.getElementById('tabRegister').onclick = function () { openAuthModal('register'); };
@@ -709,9 +1262,11 @@
         if (!res.ok) return showErr(res.errorKey);
         AppState.user = res.user;
       }
+      AppState.draftLoadedForKey = null;
+      syncDraftsForCurrentUser();
       closeModal();
       renderAll();
-      showToast(t('toastWelcome') + AppState.user.username + '!');
+      showToast(t('toastWelcome') + (AppState.user.displayName || AppState.user.username) + '!');
     };
   }
 
@@ -738,6 +1293,7 @@
       + '    <div class="form-group">'
       + '      <label class="form-label">' + esc(t('fieldHeroRoute')) + '</label>'
       + '      <select class="form-select" id="heroRouteIn">'
+      + '        <option value="voting" ' + (!hero.ctaRoute || hero.ctaRoute === 'voting' ? 'selected' : '') + '>' + esc(t('navVoting')) + '</option>'
       + '        <option value="participants" ' + (hero.ctaRoute === 'participants' ? 'selected' : '') + '>' + esc(t('navParticipants')) + '</option>'
       + '        <option value="news" ' + (hero.ctaRoute === 'news' ? 'selected' : '') + '>' + esc(t('navNews')) + '</option>'
       + '        <option value="show-info" ' + (hero.ctaRoute === 'show-info' ? 'selected' : '') + '>' + esc(t('navShowInfo')) + '</option>'
@@ -1027,7 +1583,12 @@
       + '<form id="settingsForm">'
       + '  <div class="form-group">'
       + '    <label class="form-label">' + esc(t('fieldEdition')) + '</label>'
-      + '    <input class="form-input" id="setEdition" value="' + esc(brand.editionLabel || window.USB_CONFIG.DEFAULT_EDITION) + '">'
+      + '    <input class="form-input" id="setEdition" value="' + esc(brand.editionLabel || window.USB_CONFIG.DEFAULT_EDITION) + '" placeholder="Burgas 2027">'
+      + '  </div>'
+      + '  <div class="form-group">'
+      + '    <label class="form-label">' + esc(t('fieldTgBot')) + '</label>'
+      + '    <input class="form-input" id="setTgBot" value="' + esc(brand.telegramBotUsername || '') + '" placeholder="usbvision_bot">'
+      + '    <div class="form-hint">' + esc(t('fieldTgBotHint')) + '</div>'
       + '  </div>'
       + '  <div class="form-row">'
       + '    <div class="form-group">'
@@ -1105,7 +1666,8 @@
       var payload = {
         brand: {
           editionLabel: document.getElementById('setEdition').value.trim() || window.USB_CONFIG.DEFAULT_EDITION,
-          logoDataUrl: tempLogo
+          logoDataUrl: tempLogo,
+          telegramBotUsername: document.getElementById('setTgBot').value.trim().replace(/^@+/, '')
         },
         socials: {
           telegram: document.getElementById('setTg').value.trim(),
@@ -1171,6 +1733,171 @@
       return;
     }
 
+    // --- Voting Tabs & Admin Controls ---
+    var vTab = target.closest('[data-vtab]');
+    if (vTab) {
+      AppState.votingTab = vTab.getAttribute('data-vtab');
+      renderMain();
+      return;
+    }
+
+    var vAdmin = target.closest('[data-vadmin]');
+    if (vAdmin && isAdmin()) {
+      var vAct = vAdmin.getAttribute('data-vadmin');
+      var cur = window.USB_DB.state.settings.voting;
+      if (vAct === 'toggle-jury') await window.USB_DB.saveVotingConfig({ juryOpen: !cur.juryOpen });
+      else if (vAct === 'toggle-tele') await window.USB_DB.saveVotingConfig({ televoteOpen: !cur.televoteOpen });
+      else if (vAct === 'toggle-results') await window.USB_DB.saveVotingConfig({ showResultsPublic: !cur.showResultsPublic });
+      else if (vAct === 'reset-votes') {
+        if (confirm(t('voteResetConfirm'))) {
+          await window.USB_DB.resetAllVotes();
+          AppState.draftLoadedForKey = null;
+          syncDraftsForCurrentUser();
+          showToast(t('toastVotesReset'));
+        }
+      }
+      renderMain();
+      return;
+    }
+
+    // --- Jury Actions ---
+    var jAssign = target.closest('[data-jury-assign]');
+    if (jAssign) {
+      assignJurySlot(jAssign.getAttribute('data-jury-assign'), Number(jAssign.getAttribute('data-slot-idx')));
+      renderMain();
+      return;
+    }
+
+    var jQuick = target.closest('[data-jury-quick]');
+    if (jQuick && !target.closest('[data-jury-assign]')) {
+      var pidQ = jQuick.getAttribute('data-jury-quick');
+      var reqSlots = Math.min(JURY_POINTS.length, getEligibleParticipants().length);
+      if (AppState.juryDraft.indexOf(pidQ) === -1) {
+        var openIdx = AppState.juryDraft.slice(0, reqSlots).indexOf(null);
+        if (openIdx !== -1) {
+          AppState.juryDraft[openIdx] = pidQ;
+          renderMain();
+        }
+      }
+      return;
+    }
+
+    var jUp = target.closest('[data-jury-up]');
+    if (jUp) {
+      var iUp = Number(jUp.getAttribute('data-jury-up'));
+      if (iUp > 0) {
+        var tUp = AppState.juryDraft[iUp - 1];
+        AppState.juryDraft[iUp - 1] = AppState.juryDraft[iUp];
+        AppState.juryDraft[iUp] = tUp;
+        renderMain();
+      }
+      return;
+    }
+
+    var jDown = target.closest('[data-jury-down]');
+    if (jDown) {
+      var iDn = Number(jDown.getAttribute('data-jury-down'));
+      var maxIdx = Math.min(JURY_POINTS.length, getEligibleParticipants().length) - 1;
+      if (iDn < maxIdx) {
+        var tDn = AppState.juryDraft[iDn + 1];
+        AppState.juryDraft[iDn + 1] = AppState.juryDraft[iDn];
+        AppState.juryDraft[iDn] = tDn;
+        renderMain();
+      }
+      return;
+    }
+
+    var jRem = target.closest('[data-jury-remove]');
+    if (jRem) {
+      AppState.juryDraft[Number(jRem.getAttribute('data-jury-remove'))] = null;
+      renderMain();
+      return;
+    }
+
+    var jAct = target.closest('[data-jury-action]');
+    if (jAct) {
+      var ja = jAct.getAttribute('data-jury-action');
+      if (ja === 'clear') {
+        AppState.juryDraft = JURY_POINTS.map(function () { return null; });
+        renderMain();
+      } else if (ja === 'submit' && AppState.user) {
+        var eligibleCount = getEligibleParticipants().length;
+        var req = Math.min(JURY_POINTS.length, eligibleCount);
+        var ptsMap = {};
+        var count = 0;
+        for (var k = 0; k < req; k++) {
+          if (AppState.juryDraft[k]) {
+            ptsMap[AppState.juryDraft[k]] = JURY_POINTS[k];
+            count++;
+          }
+        }
+        if (count < req) {
+          showToast(t('juryNeedAllSlots'));
+          return;
+        }
+        await window.USB_DB.saveJuryBallot(getUserKey(), AppState.user, ptsMap);
+        renderMain();
+        showToast(t('toastVoteSaved'));
+      }
+      return;
+    }
+
+    // --- Televote Actions (8 votes / 3 countries) ---
+    var tInc = target.closest('[data-tele-inc]');
+    if (tInc) {
+      var pidInc = tInc.getAttribute('data-tele-inc');
+      var curVal = Number(AppState.teleDraft[pidInc]) || 0;
+      var tot = Object.values(AppState.teleDraft).reduce(function (s, v) { return s + (Number(v) || 0); }, 0);
+      var cnt = Object.keys(AppState.teleDraft).filter(function (k) { return (Number(AppState.teleDraft[k]) || 0) > 0; }).length;
+      var reqC = Math.min(TELE_COUNTRIES, getEligibleParticipants().length);
+      if (tot < TELE_MAX && (curVal > 0 || cnt < reqC)) {
+        AppState.teleDraft[pidInc] = curVal + 1;
+        renderMain();
+      }
+      return;
+    }
+
+    var tDec = target.closest('[data-tele-dec]');
+    if (tDec) {
+      var pidDec = tDec.getAttribute('data-tele-dec');
+      var cv = Number(AppState.teleDraft[pidDec]) || 0;
+      if (cv > 1) AppState.teleDraft[pidDec] = cv - 1;
+      else delete AppState.teleDraft[pidDec];
+      renderMain();
+      return;
+    }
+
+    var tAct = target.closest('[data-tele-action]');
+    if (tAct) {
+      var ta = tAct.getAttribute('data-tele-action');
+      if (ta === 'clear') {
+        AppState.teleDraft = {};
+        renderMain();
+      } else if (ta === 'submit' && AppState.user) {
+        var reqCountries = Math.min(TELE_COUNTRIES, getEligibleParticipants().length);
+        var cleanAlloc = {};
+        var totalV = 0;
+        var totalC = 0;
+        Object.keys(AppState.teleDraft).forEach(function (pid) {
+          var v = Number(AppState.teleDraft[pid]) || 0;
+          if (v > 0) {
+            cleanAlloc[pid] = v;
+            totalV += v;
+            totalC += 1;
+          }
+        });
+        if (totalV !== TELE_MAX || totalC !== reqCountries) {
+          showToast(t('teleNeedExact'));
+          return;
+        }
+        await window.USB_DB.saveTelevoteBallot(getUserKey(), AppState.user, cleanAlloc);
+        renderMain();
+        showToast(t('toastVoteSaved'));
+      }
+      return;
+    }
+
+    // --- Filters, Favorites, Details, Admin CRUD ---
     var pFilter = target.closest('[data-pfilter]');
     if (pFilter) {
       AppState.participantFilter = pFilter.getAttribute('data-pfilter');
@@ -1193,7 +1920,7 @@
         openAuthModal('login');
         return;
       }
-      await window.USB_DB.toggleFavorite(AppState.user.username, favBtn.getAttribute('data-fav'));
+      await window.USB_DB.toggleFavorite(getUserKey(), favBtn.getAttribute('data-fav'));
       AppState.user = window.USB_DB.getSession();
       renderMain();
       return;
@@ -1272,7 +1999,7 @@
         AppState.menuOpen = !AppState.menuOpen;
         renderHeader();
       } else if (action === 'toggle-lang') {
-        AppState.lang = AppState.lang === 'ru' ? 'en' : 'ru';
+        AppState.lang = AppState.lang === 'en' ? 'ru' : 'en';
         localStorage.setItem('usbvision_lang', AppState.lang);
         renderAll();
       } else if (action === 'toggle-lite') {
@@ -1286,6 +2013,7 @@
       } else if (action === 'logout') {
         window.USB_DB.setSession(null);
         AppState.user = null;
+        AppState.draftLoadedForKey = null;
         AppState.menuOpen = false;
         AppState.fabOpen = false;
         closeModal();
@@ -1293,8 +2021,6 @@
         showToast(t('toastLoggedOut'));
       } else if (action === 'close-modal') {
         closeModal();
-      } else if (action === 'tg-soon') {
-        showToast(t('toastTgSoon'));
       } else if (action === 'no-social') {
         e.preventDefault();
         showToast(isAdmin() ? t('navAdminSettings') : 'Soon');
@@ -1351,6 +2077,7 @@
     applyBodyModes();
     await window.USB_DB.init();
     AppState.user = window.USB_DB.getSession();
+    syncDraftsForCurrentUser();
     renderAll();
   }
 
