@@ -1154,25 +1154,115 @@
   }
 
   function closeModal() {
+    stopTelegramPolling();
     document.getElementById('modalBackdrop').classList.remove('open');
   }
 
-  function mountTelegramWidget(containerId) {
+  var tgPollTimer = null;
+
+  function stopTelegramPolling() {
+    if (tgPollTimer) {
+      clearInterval(tgPollTimer);
+      tgPollTimer = null;
+    }
+  }
+
+  function makeLocalSixDigitCode() {
+    return String(Math.floor(100000 + Math.random() * 900000));
+  }
+
+  async function initTelegramBotLogin(containerId) {
+    stopTelegramPolling();
     var box = document.getElementById(containerId);
     if (!box) return;
     var botUser = getTelegramBotUsername();
-    if (!botUser) return;
 
-    box.innerHTML = '';
-    var script = document.createElement('script');
-    script.async = true;
-    script.src = 'https://telegram.org/js/telegram-widget.js?22';
-    script.setAttribute('data-telegram-login', botUser);
-    script.setAttribute('data-size', 'large');
-    script.setAttribute('data-radius', '12');
-    script.setAttribute('data-onauth', 'onTelegramAuth(user)');
-    script.setAttribute('data-request-access', 'write');
-    box.appendChild(script);
+    var code = makeLocalSixDigitCode();
+    var deepLink = botUser ? ('https://t.me/' + botUser + '?start=' + code) : '';
+    var hasServerApi = false;
+
+    if (window.location && window.location.protocol.indexOf('http') === 0) {
+      try {
+        var res = await fetch('/api/telegram-login', { method: 'POST' });
+        if (res.ok) {
+          var data = await res.json();
+          if (data && data.ok && data.code) {
+            code = data.code;
+            botUser = data.botUsername || botUser;
+            deepLink = data.deepLink || (botUser ? ('https://t.me/' + botUser + '?start=' + code) : '');
+            hasServerApi = true;
+          }
+        }
+      } catch (e) {}
+    }
+
+    var formatted = code.slice(0, 3) + ' ' + code.slice(3);
+    box.innerHTML = ''
+      + '<div style="font-size:0.9rem;font-weight:700;color:#bae6fd;">✈ ' + esc(t('tgBotTitle')) + '</div>'
+      + '<div style="font-size:0.8rem;color:var(--text-secondary);">' + esc(t('tgBotHint')) + '</div>'
+      + '<div class="tg-code-display" id="tgCodeValue">' + esc(formatted) + '</div>'
+      + '<div class="tg-btn-row">'
+      + (deepLink
+          ? '<a class="tg-open-btn" href="' + esc(deepLink) + '" target="_blank" rel="noopener noreferrer">' + esc(t('tgOpenBotBtn')) + '</a>'
+          : '')
+      + '  <button type="button" class="pill-cta ghost-pill sm" id="tgCopyCodeBtn">' + esc(t('tgCopyCodeBtn')) + '</button>'
+      + '  <button type="button" class="pill-cta ghost-pill sm" id="tgNewCodeBtn">↻ ' + esc(t('tgNewCodeBtn')) + '</button>'
+      + '</div>'
+      + '<div class="tg-status-line" id="tgStatusLine">' + esc(hasServerApi ? t('tgWaitingStatus') : t('tgNeedDbNote')) + '</div>';
+
+    var copyBtn = document.getElementById('tgCopyCodeBtn');
+    if (copyBtn) {
+      copyBtn.onclick = function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code).catch(function () {});
+        }
+        showToast(t('tgCodeCopied'));
+      };
+    }
+
+    var newBtn = document.getElementById('tgNewCodeBtn');
+    if (newBtn) {
+      newBtn.onclick = function () {
+        initTelegramBotLogin(containerId);
+      };
+    }
+
+    if (hasServerApi) {
+      tgPollTimer = setInterval(async function () {
+        var backdrop = document.getElementById('modalBackdrop');
+        if (!backdrop || !backdrop.classList.contains('open')) {
+          stopTelegramPolling();
+          return;
+        }
+        try {
+          var pollRes = await fetch('/api/telegram-login?code=' + encodeURIComponent(code), { cache: 'no-store' });
+          if (!pollRes.ok) return;
+          var pollData = await pollRes.json();
+          if (!pollData || !pollData.ok) return;
+
+          if (pollData.status === 'expired') {
+            stopTelegramPolling();
+            var stEl = document.getElementById('tgStatusLine');
+            if (stEl) stEl.textContent = t('tgCodeExpired');
+            return;
+          }
+
+          if (pollData.status === 'verified' && pollData.user) {
+            stopTelegramPolling();
+            var u = pollData.user;
+            var uKey = u.key || u.username.toLowerCase();
+            window.USB_DB.state.users[uKey] = u;
+            window.USB_DB.setSession(uKey);
+            AppState.user = u;
+            AppState.draftLoadedForKey = null;
+            syncDraftsForCurrentUser();
+            closeModal();
+            renderAll();
+            showToast(t('toastWelcome') + (u.displayName || u.username) + '!');
+          }
+        } catch (e) {}
+      }, 2000);
+    }
   }
 
   function openAuthModal(initialTab) {
@@ -1200,15 +1290,7 @@
     var mode = initialTab === 'register' ? 'register' : 'login';
     var botUser = getTelegramBotUsername();
 
-    var tgSection = botUser
-      ? '<div class="tg-widget-box">'
-        + '  <div style="font-size:0.85rem;font-weight:700;color:#bae6fd;">✈ ' + esc(t('tgReadyTitle')) + '</div>'
-        + '  <div id="tgWidgetMount"></div>'
-        + '</div>'
-      : '<div class="tg-widget-box">'
-        + '  <div style="font-size:0.9rem;font-weight:700;color:#bae6fd;">✈ ' + esc(t('tgSetupTitle')) + '</div>'
-        + '  <div style="font-size:0.8rem;color:var(--text-secondary);max-width:400px;">' + esc(t('tgSetupDesc')) + '</div>'
-        + '</div>';
+    var tgSection = '<div class="tg-widget-box" id="tgBotMount"></div>';
 
     var formHtml = ''
       + tgSection
@@ -1234,7 +1316,7 @@
       + '</form>';
 
     openModal(t('authTitle'), formHtml, false);
-    if (botUser) mountTelegramWidget('tgWidgetMount');
+    initTelegramBotLogin('tgBotMount');
 
     document.getElementById('tabLogin').onclick = function () { openAuthModal('login'); };
     document.getElementById('tabRegister').onclick = function () { openAuthModal('register'); };
@@ -1338,10 +1420,14 @@
         image: urlVal || tempImage,
         photoCredit: document.getElementById('heroCreditIn').value.trim()
       };
-      await window.USB_DB.saveSettings({ hero: nextHero });
-      closeModal();
-      renderAll();
-      showToast(t('toastSaved'));
+      try {
+        await window.USB_DB.saveSettings({ hero: nextHero });
+        closeModal();
+        renderAll();
+        showToast(t('toastSaved'));
+      } catch (err) {
+        showToast(t('toastSaveError') + (err.message || err));
+      }
     };
   }
 
@@ -1428,10 +1514,14 @@
         bio: document.getElementById('pBio').value.trim(),
         createdAt: p ? p.createdAt : new Date().toISOString()
       };
-      await window.USB_DB.upsertParticipant(item);
-      closeModal();
-      renderAll();
-      showToast(t('toastSaved'));
+      try {
+        await window.USB_DB.upsertParticipant(item);
+        closeModal();
+        renderAll();
+        showToast(t('toastSaved'));
+      } catch (err) {
+        showToast(t('toastSaveError') + (err.message || err));
+      }
     };
   }
 
@@ -1506,10 +1596,14 @@
         featured: document.getElementById('nFeatured').checked,
         createdAt: n ? n.createdAt : new Date().toISOString()
       };
-      await window.USB_DB.upsertNews(item);
-      closeModal();
-      renderAll();
-      showToast(t('toastSaved'));
+      try {
+        await window.USB_DB.upsertNews(item);
+        closeModal();
+        renderAll();
+        showToast(t('toastSaved'));
+      } catch (err) {
+        showToast(t('toastSaveError') + (err.message || err));
+      }
     };
   }
 
@@ -1565,10 +1659,14 @@
         content: document.getElementById('sContent').value.trim(),
         createdAt: b ? b.createdAt : new Date().toISOString()
       };
-      await window.USB_DB.upsertShowBlock(item);
-      closeModal();
-      renderAll();
-      showToast(t('toastSaved'));
+      try {
+        await window.USB_DB.upsertShowBlock(item);
+        closeModal();
+        renderAll();
+        showToast(t('toastSaved'));
+      } catch (err) {
+        showToast(t('toastSaveError') + (err.message || err));
+      }
     };
   }
 
@@ -1677,10 +1775,14 @@
       if (newPass && newPass.length >= 4) {
         payload.adminPasswordHash = window.usbHashPassword(newPass);
       }
-      await window.USB_DB.saveSettings(payload);
-      closeModal();
-      renderAll();
-      showToast(t('toastSaved'));
+      try {
+        await window.USB_DB.saveSettings(payload);
+        closeModal();
+        renderAll();
+        showToast(t('toastSaved'));
+      } catch (err) {
+        showToast(t('toastSaveError') + (err.message || err));
+      }
     };
   }
 

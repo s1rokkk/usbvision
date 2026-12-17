@@ -759,3 +759,58 @@ body.lite-mode .modal-backdrop { background: rgba(8, 3, 6, 0.92); }
   .form-row { grid-template-columns: 1fr; }
   .modal-card { padding: 20px; }
 }
+
+
+/* Telegram Bot 6-Digit Code Login */
+.tg-code-display {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-size: 1.95rem;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: #ffffff;
+  background: rgba(10, 4, 7, 0.55);
+  border: 1px solid rgba(41, 169, 234, 0.45);
+  border-radius: var(--radius-md);
+  padding: 10px 20px;
+  margin: 6px 0;
+  user-select: all;
+}
+
+.tg-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.tg-open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  background: #29a9ea;
+  color: #04131c;
+  font-weight: 800;
+  font-size: 0.88rem;
+  transition: transform var(--dur-fast), opacity var(--dur-fast);
+}
+
+.tg-open-btn:hover {
+  transform: translateY(-1px);
+  opacity: 0.94;
+}
+
+.tg-status-line {
+  font-size: 0.78rem;
+  color: #bae6fd;
+  opacity: 0.88;
+}

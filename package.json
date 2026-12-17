@@ -1,8 +1,11 @@
 {
   "name": "usbvision-song-contest",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Official web platform for USBVISION Song Contest — ready for GitHub & Vercel",
+  "description": "Official web platform for USBVISION Song Contest — GitHub, Vercel, Neon PostgreSQL & Telegram Bot Auth",
+  "dependencies": {
+    "@neondatabase/serverless": "^0.10.4"
+  },
   "scripts": {
     "dev": "npx serve -s . -l 3000"
   },

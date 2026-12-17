@@ -1,13 +1,12 @@
 /* ==========================================================================
-   USBVISION Song Contest — Unified Data Layer (Supabase PostgreSQL + Local)
-   Automatically connects to Supabase when SUPABASE_URL & SUPABASE_ANON_KEY
-   are configured via Vercel Environment Variables (/api/config) or config.js.
-   Falls back cleanly to localStorage if no database keys are set yet.
+   USBVISION Song Contest — Unified Data Layer (Neon PostgreSQL + Local)
+   Uses Vercel Serverless /api/data when DATABASE_URL is configured on Vercel.
+   Falls back cleanly to localStorage if running locally without a database.
    ========================================================================== */
 
 (function () {
-  var LS_KEY = 'usbvision_db_v3';
-  var SESSION_KEY = 'usbvision_session_v3';
+  var LS_KEY = 'usbvision_db_v4';
+  var SESSION_KEY = 'usbvision_session_v4';
 
   function createEmptyState() {
     var cfg = window.USB_CONFIG;
@@ -17,7 +16,7 @@
           title: '',
           subtitle: '',
           ctaText: '',
-          ctaRoute: 'participants',
+          ctaRoute: 'voting',
           image: '',
           photoCredit: ''
         },
@@ -109,49 +108,48 @@
     }
   }
 
+  async function apiPost(action, payload) {
+    var res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: action, payload: payload || {} })
+    });
+    var data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || (data && data.ok === false)) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
   window.USB_DB = {
-    mode: 'local', // 'local' | 'supabase'
-    supabaseUrl: '',
-    supabaseAnonKey: '',
+    mode: 'local', // 'local' | 'neon'
     telegramBotUsername: '',
     state: readLocalState(),
 
     async init() {
       var cfg = window.USB_CONFIG || {};
-      this.supabaseUrl = (cfg.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-      this.supabaseAnonKey = (cfg.SUPABASE_ANON_KEY || '').trim();
       this.telegramBotUsername = (cfg.TELEGRAM_BOT_USERNAME || '').trim().replace(/^@+/, '');
 
-      // Load public config from Vercel Serverless Function (/api/config)
-      if (!this.supabaseUrl && window.location && window.location.protocol.indexOf('http') === 0) {
+      if (window.location && window.location.protocol.indexOf('http') === 0) {
         try {
           var res = await fetch('/api/config', { cache: 'no-store' });
           if (res.ok) {
             var env = await res.json();
-            if (env && env.supabaseUrl && env.supabaseAnonKey) {
-              this.supabaseUrl = env.supabaseUrl.replace(/\/+$/, '');
-              this.supabaseAnonKey = env.supabaseAnonKey;
-            }
             if (env && env.telegramBotUsername) {
               this.telegramBotUsername = env.telegramBotUsername.replace(/^@+/, '');
             }
+            if (env && env.dbMode === 'neon') {
+              this.mode = 'neon';
+              await this.syncFromNeon();
+            }
           }
         } catch (e) {
-          // Static / offline environment — use localStorage
-        }
-      }
-
-      if (this.supabaseUrl && this.supabaseAnonKey) {
-        this.mode = 'supabase';
-        try {
-          await this.syncFromSupabase();
-        } catch (e) {
-          console.warn('Supabase sync failed, falling back to local cache:', e);
+          console.warn('API init fallback to local:', e);
           this.mode = 'local';
         }
       }
 
-      // Apply env Telegram Bot username if brand setting is empty
       if (this.telegramBotUsername && !this.state.settings.brand.telegramBotUsername) {
         this.state.settings.brand.telegramBotUsername = this.telegramBotUsername;
       }
@@ -159,53 +157,28 @@
       return this.state;
     },
 
-    _headers(extra) {
-      return Object.assign({
-        'apikey': this.supabaseAnonKey,
-        'Authorization': 'Bearer ' + this.supabaseAnonKey,
-        'Content-Type': 'application/json'
-      }, extra || {});
-    },
-
-    async _sbRequest(path, options) {
-      var opts = options || {};
-      var res = await fetch(this.supabaseUrl + '/rest/v1/' + path, {
-        method: opts.method || 'GET',
-        headers: this._headers(opts.headers),
-        body: opts.body ? JSON.stringify(opts.body) : undefined
-      });
+    async syncFromNeon() {
+      var res = await fetch('/api/data', { cache: 'no-store' });
       if (!res.ok) {
-        var text = await res.text();
-        throw new Error('Supabase HTTP ' + res.status + ': ' + text);
+        throw new Error('Neon load failed: HTTP ' + res.status);
       }
-      var ct = res.headers.get('content-type') || '';
-      return ct.indexOf('application/json') !== -1 ? res.json() : null;
-    },
-
-    async syncFromSupabase() {
-      var results = await Promise.all([
-        this._sbRequest('site_settings?id=eq.main&select=*'),
-        this._sbRequest('participants?select=*&order=sort_order.asc,created_at.desc'),
-        this._sbRequest('news?select=*&order=created_at.desc'),
-        this._sbRequest('show_blocks?select=*&order=sort_order.asc,created_at.asc'),
-        this._sbRequest('usbfan_users?select=*'),
-        this._sbRequest('jury_votes?select=*'),
-        this._sbRequest('televote_votes?select=*')
-      ]);
+      var data = await res.json();
+      if (!data || !data.ok) {
+        throw new Error((data && data.error) || 'Neon payload error');
+      }
 
       var base = createEmptyState();
-      var rowSettings = results[0] && results[0][0];
-      if (rowSettings) {
-        base.settings.hero = Object.assign({}, base.settings.hero, rowSettings.hero || {});
-        base.settings.brand = Object.assign({}, base.settings.brand, rowSettings.brand || {});
-        base.settings.socials = Object.assign({}, base.settings.socials, rowSettings.socials || {});
-        base.settings.voting = Object.assign({}, base.settings.voting, rowSettings.voting || {});
-        if (rowSettings.admin_password_hash) {
-          base.settings.adminPasswordHash = rowSettings.admin_password_hash;
+      if (data.settings) {
+        base.settings.hero = Object.assign({}, base.settings.hero, data.settings.hero || {});
+        base.settings.brand = Object.assign({}, base.settings.brand, data.settings.brand || {});
+        base.settings.socials = Object.assign({}, base.settings.socials, data.settings.socials || {});
+        base.settings.voting = Object.assign({}, base.settings.voting, data.settings.voting || {});
+        if (data.settings.admin_password_hash) {
+          base.settings.adminPasswordHash = data.settings.admin_password_hash;
         }
       }
 
-      base.participants = (results[1] || []).map(function (r) {
+      base.participants = (data.participants || []).map(function (r) {
         return {
           id: r.id,
           country: r.country || '',
@@ -220,7 +193,7 @@
         };
       });
 
-      base.news = (results[2] || []).map(function (r) {
+      base.news = (data.news || []).map(function (r) {
         return {
           id: r.id,
           title: r.title || '',
@@ -234,7 +207,7 @@
         };
       });
 
-      base.showBlocks = (results[3] || []).map(function (r) {
+      base.showBlocks = (data.showBlocks || []).map(function (r) {
         return {
           id: r.id,
           section: r.section || 'schedule',
@@ -247,7 +220,7 @@
       });
 
       base.users = {};
-      (results[4] || []).forEach(function (u) {
+      (data.users || []).forEach(function (u) {
         var uKey = (u.user_key || u.username || '').toLowerCase();
         if (!uKey) return;
         base.users[uKey] = {
@@ -264,7 +237,7 @@
       });
 
       base.votes = { jury: {}, televote: {} };
-      (results[5] || []).forEach(function (jv) {
+      (data.juryVotes || []).forEach(function (jv) {
         base.votes.jury[jv.user_key] = {
           userKey: jv.user_key,
           username: jv.username,
@@ -274,7 +247,7 @@
           updatedAt: jv.updated_at || ''
         };
       });
-      (results[6] || []).forEach(function (tv) {
+      (data.televoteVotes || []).forEach(function (tv) {
         base.votes.televote[tv.user_key] = {
           userKey: tv.user_key,
           username: tv.username,
@@ -306,23 +279,6 @@
       else localStorage.setItem(SESSION_KEY, JSON.stringify({ key: userKey }));
     },
 
-    async _syncSettingsRow() {
-      if (this.mode !== 'supabase') return;
-      await this._sbRequest('site_settings?on_conflict=id', {
-        method: 'POST',
-        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-        body: {
-          id: 'main',
-          hero: this.state.settings.hero,
-          brand: this.state.settings.brand,
-          socials: this.state.settings.socials,
-          voting: this.state.settings.voting,
-          admin_password_hash: this.state.settings.adminPasswordHash,
-          updated_at: new Date().toISOString()
-        }
-      });
-    },
-
     async saveSettings(newSettings) {
       this.state.settings = Object.assign({}, this.state.settings, newSettings);
       if (newSettings.adminPasswordHash) {
@@ -333,13 +289,18 @@
       }
       ensureAdminUser(this.state);
       writeLocalState(this.state);
-      await this._syncSettingsRow();
+
+      if (this.mode === 'neon') {
+        await apiPost('save_settings', this.state.settings);
+      }
     },
 
     async saveVotingConfig(votingPatch) {
       this.state.settings.voting = Object.assign({}, this.state.settings.voting, votingPatch);
       writeLocalState(this.state);
-      await this._syncSettingsRow();
+      if (this.mode === 'neon') {
+        await apiPost('save_settings', this.state.settings);
+      }
     },
 
     async upsertParticipant(item) {
@@ -348,30 +309,16 @@
       else this.state.participants.unshift(item);
       writeLocalState(this.state);
 
-      if (this.mode === 'supabase') {
-        await this._sbRequest('participants?on_conflict=id', {
-          method: 'POST',
-          headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-          body: {
-            id: item.id,
-            country: item.country,
-            flag: item.flag || '',
-            artist: item.artist,
-            song: item.song,
-            stage: item.stage || 'sf1',
-            image: item.image || '',
-            bio: item.bio || '',
-            youtube_url: item.youtubeUrl || ''
-          }
-        });
+      if (this.mode === 'neon') {
+        await apiPost('upsert_participant', item);
       }
     },
 
     async deleteParticipant(id) {
       this.state.participants = this.state.participants.filter(function (p) { return p.id !== id; });
       writeLocalState(this.state);
-      if (this.mode === 'supabase') {
-        await this._sbRequest('participants?id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
+      if (this.mode === 'neon') {
+        await apiPost('delete_participant', { id: id });
       }
     },
 
@@ -386,35 +333,16 @@
       else this.state.news.unshift(item);
       writeLocalState(this.state);
 
-      if (this.mode === 'supabase') {
-        if (item.featured) {
-          await this._sbRequest('news?featured=eq.true', {
-            method: 'PATCH',
-            body: { featured: false }
-          });
-        }
-        await this._sbRequest('news?on_conflict=id', {
-          method: 'POST',
-          headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-          body: {
-            id: item.id,
-            title: item.title,
-            category: item.category || 'News',
-            date_label: item.dateLabel || '',
-            excerpt: item.excerpt || '',
-            body: item.body || '',
-            image: item.image || '',
-            featured: !!item.featured
-          }
-        });
+      if (this.mode === 'neon') {
+        await apiPost('upsert_news', item);
       }
     },
 
     async deleteNews(id) {
       this.state.news = this.state.news.filter(function (n) { return n.id !== id; });
       writeLocalState(this.state);
-      if (this.mode === 'supabase') {
-        await this._sbRequest('news?id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
+      if (this.mode === 'neon') {
+        await apiPost('delete_news', { id: id });
       }
     },
 
@@ -424,31 +352,19 @@
       else this.state.showBlocks.push(item);
       writeLocalState(this.state);
 
-      if (this.mode === 'supabase') {
-        await this._sbRequest('show_blocks?on_conflict=id', {
-          method: 'POST',
-          headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-          body: {
-            id: item.id,
-            section: item.section || 'schedule',
-            badge: item.badge || '',
-            title: item.title,
-            subtitle: item.subtitle || '',
-            content: item.content || ''
-          }
-        });
+      if (this.mode === 'neon') {
+        await apiPost('upsert_show_block', item);
       }
     },
 
     async deleteShowBlock(id) {
       this.state.showBlocks = this.state.showBlocks.filter(function (b) { return b.id !== id; });
       writeLocalState(this.state);
-      if (this.mode === 'supabase') {
-        await this._sbRequest('show_blocks?id=eq.' + encodeURIComponent(id), { method: 'DELETE' });
+      if (this.mode === 'neon') {
+        await apiPost('delete_show_block', { id: id });
       }
     },
 
-    // --- Voting Persistence ---
     async saveJuryBallot(userKey, userObj, pointsMap) {
       var ballot = {
         userKey: userKey,
@@ -461,19 +377,8 @@
       this.state.votes.jury[userKey] = ballot;
       writeLocalState(this.state);
 
-      if (this.mode === 'supabase') {
-        await this._sbRequest('jury_votes?on_conflict=user_key', {
-          method: 'POST',
-          headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-          body: {
-            user_key: ballot.userKey,
-            username: ballot.username,
-            display_name: ballot.displayName,
-            stage: ballot.stage,
-            points: ballot.points,
-            updated_at: ballot.updatedAt
-          }
-        });
+      if (this.mode === 'neon') {
+        await apiPost('save_jury_vote', ballot);
       }
     },
 
@@ -489,52 +394,17 @@
       this.state.votes.televote[userKey] = ballot;
       writeLocalState(this.state);
 
-      if (this.mode === 'supabase') {
-        await this._sbRequest('televote_votes?on_conflict=user_key', {
-          method: 'POST',
-          headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-          body: {
-            user_key: ballot.userKey,
-            username: ballot.username,
-            display_name: ballot.displayName,
-            stage: ballot.stage,
-            allocations: ballot.allocations,
-            updated_at: ballot.updatedAt
-          }
-        });
+      if (this.mode === 'neon') {
+        await apiPost('save_televote', ballot);
       }
     },
 
     async resetAllVotes() {
       this.state.votes = { jury: {}, televote: {} };
       writeLocalState(this.state);
-
-      if (this.mode === 'supabase') {
-        await Promise.all([
-          this._sbRequest('jury_votes?user_key=neq.__none__', { method: 'DELETE' }),
-          this._sbRequest('televote_votes?user_key=neq.__none__', { method: 'DELETE' })
-        ]);
+      if (this.mode === 'neon') {
+        await apiPost('reset_votes', {});
       }
-    },
-
-    // --- Auth (Username/Password + Telegram) ---
-    async _upsertUserRow(userObj) {
-      if (this.mode !== 'supabase') return;
-      await this._sbRequest('usbfan_users?on_conflict=user_key', {
-        method: 'POST',
-        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-        body: {
-          user_key: userObj.key,
-          username: userObj.username,
-          display_name: userObj.displayName || userObj.username,
-          password_hash: userObj.passwordHash || null,
-          role: userObj.role || 'fan',
-          auth_provider: userObj.authProvider || 'password',
-          telegram_id: userObj.telegramId || null,
-          photo_url: userObj.photoUrl || '',
-          favorites: Array.isArray(userObj.favorites) ? userObj.favorites : []
-        }
-      });
     },
 
     async registerUser(username, password) {
@@ -552,7 +422,9 @@
       };
       this.state.users[key] = userObj;
       writeLocalState(this.state);
-      await this._upsertUserRow(userObj);
+      if (this.mode === 'neon') {
+        await apiPost('upsert_user', userObj);
+      }
       this.setSession(key);
       return { ok: true, user: userObj };
     },
@@ -568,32 +440,6 @@
       return { ok: true, user: u };
     },
 
-    async loginWithTelegram(tgUser) {
-      var tgUsername = (tgUser.username || '').trim();
-      var adminName = window.USB_CONFIG.ADMIN_USERNAME.toLowerCase();
-      var isTgAdmin = tgUsername && tgUsername.toLowerCase() === adminName;
-      var key = isTgAdmin ? adminName : ('tg_' + String(tgUser.id));
-      var existing = this.state.users[key] || {};
-      var fullName = [tgUser.first_name || '', tgUser.last_name || ''].join(' ').trim();
-
-      var userObj = Object.assign({}, existing, {
-        key: key,
-        username: tgUsername || ('tg_' + tgUser.id),
-        displayName: fullName || (tgUsername ? '@' + tgUsername : 'Telegram User'),
-        telegramId: String(tgUser.id),
-        photoUrl: tgUser.photo_url || existing.photoUrl || '',
-        role: isTgAdmin ? 'admin' : (existing.role || 'fan'),
-        authProvider: 'telegram',
-        favorites: Array.isArray(existing.favorites) ? existing.favorites : []
-      });
-
-      this.state.users[key] = userObj;
-      writeLocalState(this.state);
-      await this._upsertUserRow(userObj);
-      this.setSession(key);
-      return userObj;
-    },
-
     async toggleFavorite(userKey, participantId) {
       var u = this.state.users[userKey];
       if (!u) return [];
@@ -604,11 +450,8 @@
       u.favorites = favs;
       writeLocalState(this.state);
 
-      if (this.mode === 'supabase') {
-        await this._sbRequest('usbfan_users?user_key=eq.' + encodeURIComponent(userKey), {
-          method: 'PATCH',
-          body: { favorites: favs }
-        });
+      if (this.mode === 'neon') {
+        await apiPost('update_favorites', { userKey: userKey, favorites: favs });
       }
       return favs;
     },
@@ -638,16 +481,16 @@
       this.state = ensureAdminUser(next);
       writeLocalState(this.state);
 
-      if (this.mode === 'supabase') {
-        await this._syncSettingsRow();
+      if (this.mode === 'neon') {
+        await apiPost('save_settings', this.state.settings);
         for (var i = 0; i < this.state.participants.length; i++) {
-          await this.upsertParticipant(this.state.participants[i]);
+          await apiPost('upsert_participant', this.state.participants[i]);
         }
         for (var j = 0; j < this.state.news.length; j++) {
-          await this.upsertNews(this.state.news[j]);
+          await apiPost('upsert_news', this.state.news[j]);
         }
         for (var k = 0; k < this.state.showBlocks.length; k++) {
-          await this.upsertShowBlock(this.state.showBlocks[k]);
+          await apiPost('upsert_show_block', this.state.showBlocks[k]);
         }
       }
     }

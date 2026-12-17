@@ -9,12 +9,7 @@ window.USB_CONFIG = {
   DEFAULT_LOGO_PATH: './assets/logo.png',
   HEART_ICON_URL: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/7/73/Eurovision_Song_Contest_heart_white.svg/3840px-Eurovision_Song_Contest_heart_white.svg.png?utm_source=commons.wikimedia.org&utm_campaign=index&utm_content=thumbnail',
 
-  // Leave empty when deploying on Vercel (keys are loaded from /api/config).
-  // For static hosting without serverless functions, you can paste public keys here.
-  SUPABASE_URL: '',
-  SUPABASE_ANON_KEY: '',
-
-  // Enter your Telegram Bot username (without @) here, in Vercel env, or in Admin Settings
+  // Optional fallback Telegram Bot username (without @); normally loaded from Vercel env TELEGRAM_BOT_USERNAME
   TELEGRAM_BOT_USERNAME: '',
 
   // Jury points: 1-8, 10, 12 WITHOUT 3 and 5 (8 countries total)
